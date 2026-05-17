@@ -155,7 +155,8 @@ public:
 
         void UpdateAI(uint32 diff) override
         {
-            if (!UpdateVictim())
+            // Pursuit locks REACT_PASSIVE with a fixed victim; UpdateVictim() would AttackStop in that state.
+            if (!(me->HasReactState(REACT_PASSIVE) && me->GetVictim()) && !UpdateVictim())
                 return;
 
             if (me->GetVictim())
