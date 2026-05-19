@@ -18,6 +18,7 @@
 #include "InstanceSaveMgr.h"
 #include "Common.h"
 #include "Config.h"
+#include "DBCStores.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "Group.h"
@@ -35,6 +36,38 @@
 #include "WorldSessionMgr.h"
 
 uint16 InstanceSaveMgr::ResetTimeDelay[] = {3600, 900, 300, 60, 0};
+
+namespace
+{
+    // Resolve the reset-period multiplier for a given map. Multiplies the base
+    // Rate.InstanceResetTime by the per-content rate (raid vs heroic dungeon),
+    // so a single global tweak still works while per-content tuning is also
+    // possible. Heroic dungeons and raids use distinct multipliers; everything
+    // else (e.g. normal 5-mans, which don't carry a reset anyway) falls back
+    // to the base rate alone.
+    //
+    // The 1-DAY floor that used to be hardcoded here is replaced with a
+    // 1-HOUR sanity minimum, so sub-day lockouts (e.g. 4h heroic) are valid.
+    uint32 ComputeResetPeriod(uint32 mapid, uint32 baseResetTime)
+    {
+        float rate = sWorld->getRate(RATE_INSTANCE_RESET_TIME);
+        if (MapEntry const* mapEntry = sMapStore.LookupEntry(mapid))
+        {
+            if (mapEntry->IsRaid())
+                rate *= sWorld->getRate(RATE_INSTANCE_RESET_TIME_RAID);
+            else if (mapEntry->IsNonRaidDungeon())
+                rate *= sWorld->getRate(RATE_INSTANCE_RESET_TIME_HEROIC);
+        }
+
+        uint32 period = uint32(baseResetTime * rate);
+        // Snap to hour boundary so resets line up with wall-clock hours;
+        // matches the old "snap to day" behavior at a finer granularity.
+        period = (period / HOUR) * HOUR;
+        if (period < HOUR)
+            period = HOUR;
+        return period;
+    }
+}
 PlayerBindStorage InstanceSaveMgr::playerBindStorage;
 BoundInstancesMap InstanceSaveMgr::emptyBoundInstancesMap;
 
@@ -336,10 +369,9 @@ void InstanceSaveMgr::LoadResetTimes()
         if (!mapDiff->resetTime)
             continue;
 
-        // the reset_delay must be at least one day
-        uint32 period = uint32(((mapDiff->resetTime * sWorld->getRate(RATE_INSTANCE_RESET_TIME)) / DAY) * DAY);
-        if (period < DAY)
-            period = DAY;
+        // Per-content reset period (raid vs heroic dungeon) with a 1-hour
+        // minimum. See ComputeResetPeriod() at the top of this file.
+        uint32 period = ComputeResetPeriod(mapid, mapDiff->resetTime);
 
         time_t t = GetResetTimeFor(mapid, difficulty);
         if (!t)
@@ -579,11 +611,12 @@ void InstanceSaveMgr::_ResetOrWarnAll(uint32 mapid, Difficulty difficulty, bool 
         // calculate the next reset time
         uint32 diff = sWorld->getIntConfig(CONFIG_INSTANCE_RESET_TIME_HOUR) * HOUR;
 
-        uint32 period = uint32(((mapDiff->resetTime * sWorld->getRate(RATE_INSTANCE_RESET_TIME)) / DAY) * DAY);
-        if (period < DAY)
-            period = DAY;
+        // Per-content reset period (raid vs heroic dungeon), 1-hour minimum.
+        uint32 period = ComputeResetPeriod(mapid, mapDiff->resetTime);
 
-        uint32 next_reset = uint32(((resetTime + MINUTE) / DAY * DAY) + period + diff);
+        // Snap the base reset point to an HOUR boundary to match the new
+        // sub-day-capable period granularity (was DAY when the floor was 1d).
+        uint32 next_reset = uint32(((resetTime + MINUTE) / HOUR * HOUR) + period + diff);
         SetResetTimeFor(mapid, difficulty, next_reset);
         SetExtendedResetTimeFor(mapid, difficulty, next_reset + period);
         ScheduleReset(time_t(next_reset - 3600), InstResetEvent(1, mapid, difficulty));

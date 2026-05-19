@@ -121,6 +121,11 @@ void WorldConfig::BuildConfigCache()
     SetConfigValue<float>(RATE_ARENA_POINTS_2V2, "Rate.ArenaPoints2v2", 0.76f);
     SetConfigValue<float>(RATE_ARENA_POINTS_3V3, "Rate.ArenaPoints3v3", 0.88f);
     SetConfigValue<float>(RATE_INSTANCE_RESET_TIME, "Rate.InstanceResetTime", 1.0f);
+    // Per-content reset-time multipliers, applied on top of Rate.InstanceResetTime.
+    // Default 1.0 keeps stock behavior; combined with InstanceSaveMgr's relaxed
+    // 1-hour floor (was 1 day) these can drive sub-day lockouts.
+    SetConfigValue<float>(RATE_INSTANCE_RESET_TIME_RAID, "Rate.InstanceResetTime.Raid", 1.0f);
+    SetConfigValue<float>(RATE_INSTANCE_RESET_TIME_HEROIC, "Rate.InstanceResetTime.Heroic", 1.0f);
 
     SetConfigValue<float>(RATE_MISS_CHANCE_MULTIPLIER_TARGET_CREATURE, "Rate.MissChanceMultiplier.TargetCreature", 11.0f);
     SetConfigValue<float>(RATE_MISS_CHANCE_MULTIPLIER_TARGET_PLAYER, "Rate.MissChanceMultiplier.TargetPlayer", 7.0f);
