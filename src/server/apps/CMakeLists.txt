@@ -110,9 +110,15 @@ foreach(APPLICATION_NAME ${APPLICATIONS_BUILD_LIST})
       list(APPEND APP_PRIVATE_SOURCES ${winService})
     endif()
 
-    if (MSVC)
-      list(APPEND APP_PRIVATE_SOURCES ${SOURCE_APP_PATH}/${APPLICATION_NAME}.rc)
-    endif()
+    # Local patch: skip the Windows version/icon resource under MSVC. The RC
+    # task inherits this target's full transitive include list (modules +
+    # scripts + game), which overflows the ~32000-char command-line limit and
+    # fails with MSB6002/MSB6003. The .rc only adds cosmetic version metadata
+    # and an icon, so dropping it is harmless. Re-enable the line below if the
+    # include explosion is ever fixed upstream.
+    # if (MSVC)
+    #   list(APPEND APP_PRIVATE_SOURCES ${SOURCE_APP_PATH}/${APPLICATION_NAME}.rc)
+    # endif()
   endif()
 
   GetProjectNameOfApplicationName(${APPLICATION_NAME} APP_PROJECT_NAME)
