@@ -152,6 +152,12 @@ bool PointMovementGenerator<T>::DoUpdate(T* unit, uint32 diff)
     {
         i_recalculateSpeed = false;
         Movement::MoveSplineInit init(unit);
+
+        // mod-playerbots: a recalculated spline (speed change / un-stall) must
+        // re-apply the inversion or a backpedal silently flips to forward facing.
+        if (_reverseOrientation)
+            init.SetOrientationInversed();
+
         auto rebasePrecomputedPath = [this, unit](std::optional<uint32> offset = std::nullopt)
         {
             Movement::PointsArray rebasedPath;
