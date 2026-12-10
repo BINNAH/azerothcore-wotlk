@@ -4900,6 +4900,9 @@ void Spell::SendPetCastResult(SpellCastResult result)
 
 void Spell::SendSpellStart()
 {
+    if (Acore::SimClock::IsFastForwarding())
+        return;
+
     Unit* unitCaster = m_caster->ToUnit();
     if (!IsNeedSendToClient(false))
         return;
@@ -4981,6 +4984,9 @@ void Spell::SendSpellStart()
 
 void Spell::SendSpellGo()
 {
+    if (Acore::SimClock::IsFastForwarding())
+        return;
+
     Unit* unitCaster = m_caster->ToUnit();
     // not send invisible spell casting
     if (!IsNeedSendToClient(true))
@@ -5259,6 +5265,16 @@ void Spell::WriteSpellGoTargets(WorldPacket* data)
 
 void Spell::SendLogExecute()
 {
+    if (Acore::SimClock::IsFastForwarding())
+    {
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        {
+            delete m_effectExecuteData[i];
+            m_effectExecuteData[i] = nullptr;
+        }
+        return;
+    }
+
     WorldPacket data(SMSG_SPELLLOGEXECUTE, (8 + 4 + 4 + 4 + 4 + 8));
 
     data << m_caster->GetPackGUID();

@@ -226,6 +226,8 @@ void AuraApplication::BuildUpdatePacket(ByteBuffer& data, bool remove) const
 void AuraApplication::ClientUpdate(bool remove)
 {
     _needClientUpdate = false;
+    if (Acore::SimClock::IsFastForwarding())
+        return;
 
     WorldPacket data(SMSG_AURA_UPDATE);
     data << GetTarget()->GetPackGUID();

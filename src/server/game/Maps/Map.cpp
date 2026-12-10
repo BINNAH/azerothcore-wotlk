@@ -437,6 +437,19 @@ void Map::UpdatePlayerZoneStats(uint32 oldZone, uint32 newZone)
         ++_zonePlayerCountMap[newZone];
 }
 
+namespace
+{
+    struct SimPlayerBounds
+    {
+        bool valid = false;
+        float minX = 0.0f;
+        float maxX = 0.0f;
+        float minY = 0.0f;
+        float maxY = 0.0f;
+    };
+    static thread_local SimPlayerBounds s_simPlayerBounds;
+}
+
 void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
 {
     if (t_diff)
@@ -482,6 +495,9 @@ void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
     _updatableObjectListRecheckTimer.Update(t_diff);
     resetMarkedCells();
 
+    bool const simFastForward = Acore::SimClock::IsFastForwarding();
+    s_simPlayerBounds.valid = false;
+
     // Update players
     for (m_mapRefIter = m_mapRefMgr.begin(); m_mapRefIter != m_mapRefMgr.end(); ++m_mapRefIter)
     {
@@ -491,6 +507,25 @@ void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
             continue;
 
         player->Update(s_diff);
+
+        if (simFastForward && player->IsInWorld())
+        {
+            float px = player->GetPositionX();
+            float py = player->GetPositionY();
+            if (!s_simPlayerBounds.valid)
+            {
+                s_simPlayerBounds.valid = true;
+                s_simPlayerBounds.minX = s_simPlayerBounds.maxX = px;
+                s_simPlayerBounds.minY = s_simPlayerBounds.maxY = py;
+            }
+            else
+            {
+                if (px < s_simPlayerBounds.minX) s_simPlayerBounds.minX = px;
+                if (px > s_simPlayerBounds.maxX) s_simPlayerBounds.maxX = px;
+                if (py < s_simPlayerBounds.minY) s_simPlayerBounds.minY = py;
+                if (py > s_simPlayerBounds.maxY) s_simPlayerBounds.maxY = py;
+            }
+        }
 
         if (_updatableObjectListRecheckTimer.Passed())
         {
@@ -505,6 +540,15 @@ void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
                     MarkNearbyCellsOf(viewObject);
             }
         }
+    }
+
+    if (s_simPlayerBounds.valid)
+    {
+        constexpr float SIM_NPC_ACTIVE_PADDING = 85.0f;
+        s_simPlayerBounds.minX -= SIM_NPC_ACTIVE_PADDING;
+        s_simPlayerBounds.maxX += SIM_NPC_ACTIVE_PADDING;
+        s_simPlayerBounds.minY -= SIM_NPC_ACTIVE_PADDING;
+        s_simPlayerBounds.maxY += SIM_NPC_ACTIVE_PADDING;
     }
 
     UpdateNonPlayerObjects(t_diff);
@@ -547,6 +591,35 @@ void Map::UpdateNonPlayerObjects(uint32 const diff)
         _AddObjectToUpdateList(obj);
     _pendingAddUpdatableObjectList.clear();
 
+    bool const simFastForward = Acore::SimClock::IsFastForwarding();
+
+    auto shouldSkipIdleDistantNpc = [&](WorldObject* obj) -> bool
+    {
+        if (!simFastForward)
+            return false;
+        Creature* cr = obj->ToCreature();
+        if (!cr)
+            return false;
+        // Always update creatures in combat, bosses, triggers, summons, pets/totems,
+        // scripted NPCs, evading/casting creatures, and dead/corpse creatures.
+        if (cr->IsInCombat() || cr->IsTrigger() || cr->IsSummon() || cr->GetOwnerGUID()
+            || cr->IsDungeonBoss() || cr->isWorldBoss() || cr->GetScriptId()
+            || cr->getDeathState() != DeathState::Alive || cr->IsInEvadeMode()
+            || cr->HasUnitState(UNIT_STATE_CASTING))
+            return false;
+        if (cr->GetCreatureType() == CREATURE_TYPE_CRITTER)
+            return true;
+        if (s_simPlayerBounds.valid)
+        {
+            float cx = cr->GetPositionX();
+            float cy = cr->GetPositionY();
+            if (cx < s_simPlayerBounds.minX || cx > s_simPlayerBounds.maxX
+                || cy < s_simPlayerBounds.minY || cy > s_simPlayerBounds.maxY)
+                return true;
+        }
+        return false;
+    };
+
     if (_updatableObjectListRecheckTimer.Passed())
     {
         for (uint32 i = 0; i < _updatableObjectList.size();)
@@ -558,7 +631,8 @@ void Map::UpdateNonPlayerObjects(uint32 const diff)
                 continue;
             }
 
-            obj->Update(diff);
+            if (!shouldSkipIdleDistantNpc(obj))
+                obj->Update(diff);
 
             if (!obj->IsUpdateNeeded())
             {
@@ -579,7 +653,8 @@ void Map::UpdateNonPlayerObjects(uint32 const diff)
             if (!obj->IsInWorld())
                 continue;
 
-            obj->Update(diff);
+            if (!shouldSkipIdleDistantNpc(obj))
+                obj->Update(diff);
         }
     }
 }

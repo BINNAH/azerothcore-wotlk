@@ -38,7 +38,7 @@ class ChaseMovementGenerator : public MovementGeneratorMedium<T, ChaseMovementGe
 {
 public:
     ChaseMovementGenerator(Unit* target, Optional<ChaseRange> range = {}, Optional<ChaseAngle> angle = {})
-        : AbstractFollower(target), i_leashExtensionTimer(5000), i_path(nullptr), i_recheckDistance(0), i_recalculateTravel(true), _range(range), _angle(angle), _fallbackPositioning(false), m_currentMode(CHASE_MODE_NORMAL) {}
+        : AbstractFollower(target), i_leashExtensionTimer(5000), i_path(nullptr), i_recheckDistance(0), i_recalculateTravel(true), _range(range), _angle(angle), _fallbackPositioning(false), m_currentMode(CHASE_MODE_NORMAL), _pathFailRetryTimer(0) {}
     ~ChaseMovementGenerator() { }
 
     MovementGeneratorType GetMovementGeneratorType() { return CHASE_MOTION_TYPE; }
@@ -51,7 +51,7 @@ public:
 
     bool PositionOkay(T* owner, Unit* target, Optional<float> maxDistance, Optional<ChaseAngle> angle);
 
-    void unitSpeedChanged() { _lastTargetPosition.reset(); }
+    void unitSpeedChanged() { _lastTargetPosition.reset(); _pathFailRetryTimer.Reset(0); }
     Unit* GetTarget() const { return AbstractFollower::GetTarget(); }
 
     bool EnableWalking() const { return false; }
@@ -76,6 +76,7 @@ private:
     bool _fallbackPositioning = false;
 
     ChaseMovementMode m_currentMode;
+    TimeTrackerSmall _pathFailRetryTimer;
 };
 
 template<class T>

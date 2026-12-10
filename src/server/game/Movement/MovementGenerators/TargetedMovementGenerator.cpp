@@ -69,6 +69,7 @@ void ChaseMovementGenerator<T>::SetOffsetAndAngle(std::optional<ChaseRange> dist
     _angle = angle;
     _fallbackPositioning = false;
     _lastTargetPosition.reset();
+    _pathFailRetryTimer.Reset(0);
 }
 
 template<class T>
@@ -77,6 +78,7 @@ void ChaseMovementGenerator<T>::SetNewTarget(Unit* target)
     SetTarget(target);
     _fallbackPositioning = false;
     _lastTargetPosition.reset();
+    _pathFailRetryTimer.Reset(0);
 }
 
 template<class T>
@@ -320,6 +322,13 @@ bool ChaseMovementGenerator<T>::DoUpdate(T* owner, uint32 time_diff)
     if (m_currentMode == CHASE_MODE_DISTANCING)
         return true;
 
+    _pathFailRetryTimer.Update(time_diff);
+
+    // Avoid slamming Detour CalculatePath() on every tick when the target was just unreachable
+    // and hasn't moved significantly (> 2 yards) since the failed attempt.
+    if (!_pathFailRetryTimer.Passed() && _lastTargetPosition && target->GetExactDistSq(_lastTargetPosition.value()) <= 4.0f)
+        return true;
+
     // if the target moved, we have to consider whether to adjust
     if (!_lastTargetPosition || target->GetPosition() != _lastTargetPosition.value() || mutualChase != _mutualChase || !owner->IsWithinLOSInMap(target))
     {
@@ -335,6 +344,7 @@ bool ChaseMovementGenerator<T>::DoUpdate(T* owner, uint32 time_diff)
                 cOwner->SetCannotReachTarget(target->GetGUID());
                 cOwner->StopMoving();
                 i_path = nullptr;
+                _pathFailRetryTimer.Reset(500);
                 return true;
             }
 
@@ -401,7 +411,10 @@ bool ChaseMovementGenerator<T>::DoUpdate(T* owner, uint32 time_diff)
                 }
             }
 
-            DispatchSplineToPosition(owner, x, y, z, walk, shortenPath, maxTarget, forceDest, true);
+            if (!DispatchSplineToPosition(owner, x, y, z, walk, shortenPath, maxTarget, forceDest, true))
+                _pathFailRetryTimer.Reset(500);
+            else
+                _pathFailRetryTimer.Reset(0);
         }
     }
 
@@ -415,6 +428,7 @@ void ChaseMovementGenerator<Player>::DoInitialize(Player* owner)
     i_path = nullptr;
     _lastTargetPosition.reset();
     _fallbackPositioning = false;
+    _pathFailRetryTimer.Reset(0);
     owner->StopMoving();
     owner->AddUnitState(UNIT_STATE_CHASE);
 }
@@ -425,6 +439,7 @@ void ChaseMovementGenerator<Creature>::DoInitialize(Creature* owner)
     i_path = nullptr;
     _lastTargetPosition.reset();
     _fallbackPositioning = false;
+    _pathFailRetryTimer.Reset(0);
     i_recheckDistance.Reset(0);
     i_leashExtensionTimer.Reset(owner->GetAttackTime(BASE_ATTACK));
     owner->AddUnitState(UNIT_STATE_CHASE);

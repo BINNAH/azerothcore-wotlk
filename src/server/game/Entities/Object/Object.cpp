@@ -2173,20 +2173,59 @@ void Unit::BuildHeartBeatMsg(WorldPacket* data) const
     BuildMovementPacket(data);
 }
 
+namespace
+{
+    bool IsOpcodeNeededByHeadlessBots(uint16 opcode)
+    {
+        switch (opcode)
+        {
+            case SMSG_SPELL_FAILURE:
+            case SMSG_SPELL_DELAYED:
+            case SMSG_CAST_FAILED:
+            case SMSG_FORCE_MOVE_ROOT:
+            case SMSG_FORCE_MOVE_UNROOT:
+            case SMSG_MOVE_KNOCK_BACK:
+            case SMSG_FORCE_RUN_SPEED_CHANGE:
+            case SMSG_DISMOUNT:
+            case SMSG_RESURRECT_REQUEST:
+            case SMSG_MESSAGECHAT:
+            case SMSG_EMOTE:
+            case SMSG_TEXT_EMOTE:
+            case SMSG_GROUP_INVITE:
+            case SMSG_GROUP_SET_LEADER:
+            case SMSG_GROUP_DESTROYED:
+            case SMSG_GROUP_LIST:
+            case SMSG_PARTY_COMMAND_RESULT:
+                return true;
+            default:
+                return false;
+        }
+    }
+}
+
 void WorldObject::SendMessageToSet(WorldPacket const* data, bool self) const
 {
+    if (Acore::SimClock::IsFastForwarding() && !IsOpcodeNeededByHeadlessBots(data->GetOpcode()))
+        return;
+
     if (IsInWorld())
         SendMessageToSetInRange(data, 0.0f, self);
 }
 
 void WorldObject::SendMessageToSetInRange(WorldPacket const* data, float dist, bool /*self*/) const
 {
+    if (Acore::SimClock::IsFastForwarding() && !IsOpcodeNeededByHeadlessBots(data->GetOpcode()))
+        return;
+
     Acore::MessageDistDeliverer notifier(this, data, dist);
     notifier.Visit(GetObjectVisibilityContainer().GetVisiblePlayersMap());
 }
 
 void WorldObject::SendMessageToSet(WorldPacket const* data, Player const* skipped_rcvr) const
 {
+    if (Acore::SimClock::IsFastForwarding() && !IsOpcodeNeededByHeadlessBots(data->GetOpcode()))
+        return;
+
     Acore::MessageDistDeliverer notifier(this, data, 0.0f, Acore::TeamFilter::All, skipped_rcvr);
     notifier.Visit(GetObjectVisibilityContainer().GetVisiblePlayersMap());
 }
