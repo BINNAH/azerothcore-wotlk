@@ -156,6 +156,8 @@ public:
     // MapMgr::Update updates only this single raid instance map directly each tick.
     void SetSimFocusMap(uint32 mapId, uint32 instanceId) { _simFocusMapId = mapId; _simFocusInstanceId = instanceId; }
     void ClearSimFocusMap() { _simFocusMapId = 0; _simFocusInstanceId = 0; }
+    [[nodiscard]] uint32 GetSimFocusMapId() const { return _simFocusMapId; }
+    [[nodiscard]] uint32 GetSimFocusInstanceId() const { return _simFocusInstanceId; }
 
     template<typename Worker>
     void DoForAllMaps(Worker&& worker);

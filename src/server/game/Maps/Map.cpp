@@ -1733,6 +1733,20 @@ void Map::SendRemoveTransports(Player* player)
 
 void Map::SendObjectUpdates()
 {
+    if (Acore::SimClock::IsFastForwarding())
+    {
+        // Headless-only fast-forward (0 real human clients): clear dirty update masks
+        // without building per-bot SMSG_UPDATE_OBJECT buffers that have no client socket.
+        while (!_updateObjects.empty())
+        {
+            Object* obj = *_updateObjects.begin();
+            ASSERT(obj->IsInWorld());
+            _updateObjects.erase(_updateObjects.begin());
+            obj->ClearUpdateMask(false);
+        }
+        return;
+    }
+
     UpdateDataMapType update_players;
 
     while (!_updateObjects.empty())

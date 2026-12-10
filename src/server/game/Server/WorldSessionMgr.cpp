@@ -19,6 +19,7 @@
 #include "ChatPackets.h"
 #include "RBAC.h"
 #include "GameTime.h"
+#include "MapMgr.h"
 #include "Metric.h"
 #include "Player.h"
 #include "World.h"
@@ -133,6 +134,10 @@ void WorldSessionMgr::UpdateSessions(uint32 const diff)
         }
     }
 
+    bool const simFastForward = Acore::SimClock::IsFastForwarding();
+    uint32 const simFocusMapId = simFastForward ? sMapMgr->GetSimFocusMapId() : 0;
+    uint32 const simFocusInstId = simFastForward ? sMapMgr->GetSimFocusInstanceId() : 0;
+
     ///- Then send an update signal to remaining ones
     for (SessionMap::iterator itr = _sessions.begin(), next; itr != _sessions.end(); itr = next)
     {
@@ -141,6 +146,15 @@ void WorldSessionMgr::UpdateSessions(uint32 const diff)
 
         ///- and remove not active sessions from the list
         WorldSession* pSession = itr->second;
+
+        // During headless RaidSim fast-forward, skip idle overworld bot sessions not on the sim map
+        if (simFastForward && simFocusInstId != 0 && pSession->IsHeadless())
+        {
+            Player* pl = pSession->GetPlayer();
+            if (!pl || pl->GetInstanceId() != simFocusInstId || pl->GetMapId() != simFocusMapId)
+                continue;
+        }
+
         WorldSessionFilter updater(pSession);
 
         // pussywizard:
