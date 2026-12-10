@@ -17,8 +17,68 @@
 
 #include "Timer.h"
 #include "StringFormat.h"
+#include <algorithm>
+#include <atomic>
 #include <iomanip>
 #include <sstream>
+
+namespace Acore::SimClock
+{
+    namespace
+    {
+        std::atomic<int64> s_offsetMs{ 0 };
+        std::atomic<bool> s_fastForwarding{ false };
+        std::atomic<float> s_targetSpeed{ 1.0f };
+        std::atomic<uint32> s_stepMs{ 15 };
+    }
+
+    int64 GetOffsetMs()
+    {
+        return s_offsetMs.load(std::memory_order_relaxed);
+    }
+
+    void AddOffsetMs(int64 deltaMs)
+    {
+        if (deltaMs > 0)
+        {
+            s_offsetMs.fetch_add(deltaMs, std::memory_order_relaxed);
+        }
+    }
+
+    bool IsFastForwarding()
+    {
+        return s_fastForwarding.load(std::memory_order_relaxed);
+    }
+
+    void SetFastForwarding(bool active)
+    {
+        s_fastForwarding.store(active, std::memory_order_relaxed);
+    }
+
+    void SetTargetSpeed(float speed)
+    {
+        if (speed < 0.0f)
+        {
+            speed = 1.0f;
+        }
+        s_targetSpeed.store(speed, std::memory_order_relaxed);
+    }
+
+    float GetTargetSpeed()
+    {
+        return s_targetSpeed.load(std::memory_order_relaxed);
+    }
+
+    void SetStepMs(uint32 stepMs)
+    {
+        s_stepMs.store(std::clamp<uint32>(stepMs, 5, 50), std::memory_order_relaxed);
+    }
+
+    uint32 GetStepMs()
+    {
+        return s_stepMs.load(std::memory_order_relaxed);
+    }
+}
 
 namespace Acore::TimeDiff // in us
 {

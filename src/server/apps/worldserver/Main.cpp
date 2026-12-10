@@ -51,6 +51,7 @@
 #include "Systemd.h"
 #include "TC9Sidecar.h"
 #include "World.h"
+#include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include "WorldSocket.h"
 #include "WorldSocketMgr.h"
@@ -587,7 +588,7 @@ void WorldUpdateLoop()
 {
     uint32 minUpdateDiff = uint32(sConfigMgr->GetOption<int32>("MinWorldUpdateTime", 1));
     uint32 realCurrTime = 0;
-    uint32 realPrevTime = getMSTime();
+    uint32 realPrevTime = getRealMSTime();
 
     uint32 maxCoreStuckTime = uint32(sConfigMgr->GetOption<int32>("MaxCoreStuckTime", 60)) * 1000;
     uint32 halfMaxCoreStuckTime = maxCoreStuckTime / 2;
@@ -600,25 +601,112 @@ void WorldUpdateLoop()
 
     sScriptMgr->OnDatabaseWarnAboutSyncQueries(true);
 
+    auto hasNonHeadlessSession = []() -> bool
+    {
+        for (auto const& [id, session] : sWorldSessionMgr->GetAllSessions())
+        {
+            if (session && !session->IsHeadless())
+                return true;
+        }
+        return false;
+    };
+
+    bool paceActive = false;
+    uint32 paceRealStart = 0;
+    uint32 paceSimMs = 0;
+    uint32 fastTickCount = 0;
+    bool wasFastForwarding = false;
+
     ///- While we have not World::m_stopEvent, update the world
     while (!World::IsStopped())
     {
         ++World::m_worldLoopCounter;
-        realCurrTime = getMSTime();
 
-        uint32 diff = getMSTimeDiff(realPrevTime, realCurrTime);
-        if (diff < minUpdateDiff)
+        float const targetSpeed = Acore::SimClock::GetTargetSpeed();
+        bool const wantFastForward = (targetSpeed == 0.0f || targetSpeed > 1.0f) && !hasNonHeadlessSession();
+
+        if (!wantFastForward)
         {
-            uint32 sleepTime = minUpdateDiff - diff;
-            if (sleepTime >= halfMaxCoreStuckTime)
-                LOG_ERROR("server.worldserver", "WorldUpdateLoop() waiting for {} ms with MaxCoreStuckTime set to {} ms", sleepTime, maxCoreStuckTime);
-            // sleep until enough time passes that we can update all timers
-            std::this_thread::sleep_for(Milliseconds(sleepTime));
-            continue;
-        }
+            if (wasFastForwarding)
+            {
+                Acore::SimClock::SetFastForwarding(false);
+                wasFastForwarding = false;
+                paceActive = false;
+            }
 
-        sWorld->Update(diff);
-        realPrevTime = realCurrTime;
+            realCurrTime = getRealMSTime();
+
+            uint32 diff = getMSTimeDiff(realPrevTime, realCurrTime);
+            if (diff < minUpdateDiff)
+            {
+                uint32 sleepTime = minUpdateDiff - diff;
+                if (sleepTime >= halfMaxCoreStuckTime)
+                    LOG_ERROR("server.worldserver", "WorldUpdateLoop() waiting for {} ms with MaxCoreStuckTime set to {} ms", sleepTime, maxCoreStuckTime);
+                // sleep until enough time passes that we can update all timers
+                std::this_thread::sleep_for(Milliseconds(sleepTime));
+                continue;
+            }
+
+            sWorld->Update(diff);
+            realPrevTime = realCurrTime;
+        }
+        else
+        {
+            if (!wasFastForwarding)
+            {
+                Acore::SimClock::SetFastForwarding(true);
+                wasFastForwarding = true;
+                paceActive = false;
+                fastTickCount = 0;
+            }
+
+            realCurrTime = getRealMSTime();
+            uint32 realDiff = getMSTimeDiff(realPrevTime, realCurrTime);
+            uint32 stepMs = Acore::SimClock::GetStepMs();
+
+            uint32 diff;
+            if (realDiff < stepMs)
+            {
+                Acore::SimClock::AddOffsetMs(int64(stepMs - realDiff));
+                diff = stepMs;
+            }
+            else
+            {
+                diff = realDiff;
+            }
+
+            sWorld->Update(diff);
+            realPrevTime = realCurrTime;
+
+            if (targetSpeed > 1.0f)
+            {
+                uint32 paceRealNow = getRealMSTime();
+                if (!paceActive)
+                {
+                    paceActive = true;
+                    paceRealStart = paceRealNow;
+                    paceSimMs = 0;
+                }
+
+                paceSimMs += diff;
+                uint32 paceRealElapsed = getMSTimeDiff(paceRealStart, paceRealNow);
+                uint32 desiredRealMs = uint32(float(paceSimMs) / targetSpeed);
+                if (paceRealElapsed < desiredRealMs)
+                    std::this_thread::sleep_for(Milliseconds(desiredRealMs - paceRealElapsed));
+
+                if (paceSimMs >= 5000)
+                {
+                    paceRealStart = getRealMSTime();
+                    paceSimMs = 0;
+                }
+            }
+            else
+            {
+                paceActive = false;
+                if ((++fastTickCount & 0xF) == 0)
+                    std::this_thread::yield();
+            }
+        }
 
 #ifdef _WIN32
         if (m_ServiceStatus == 0)
@@ -628,6 +716,8 @@ void WorldUpdateLoop()
             Sleep(1000);
 #endif
     }
+
+    Acore::SimClock::SetFastForwarding(false);
 
     sScriptMgr->OnDatabaseWarnAboutSyncQueries(false);
 
@@ -648,7 +738,7 @@ void FreezeDetector::Handler(std::weak_ptr<FreezeDetector> freezeDetectorRef, bo
     {
         if (std::shared_ptr<FreezeDetector> freezeDetector = freezeDetectorRef.lock())
         {
-            uint32 curtime = getMSTime();
+            uint32 curtime = getRealMSTime();
 
             uint32 worldLoopCounter = World::m_worldLoopCounter;
             if (freezeDetector->_worldLoopCounter != worldLoopCounter)

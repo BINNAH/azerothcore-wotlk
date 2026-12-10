@@ -1171,56 +1171,61 @@ void World::Update(uint32 diff)
         sWhoListCacheMgr->Update();
     }
 
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Check quest reset times"));
+    bool const simFastForward = Acore::SimClock::IsFastForwarding();
 
-        /// Handle daily quests reset time
-        if (currentGameTime > _nextDailyQuestReset)
+    if (!simFastForward)
+    {
         {
-            ResetDailyQuests();
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Check quest reset times"));
+
+            /// Handle daily quests reset time
+            if (currentGameTime > _nextDailyQuestReset)
+            {
+                ResetDailyQuests();
+            }
+
+            /// Handle weekly quests reset time
+            if (currentGameTime > _nextWeeklyQuestReset)
+            {
+                ResetWeeklyQuests();
+            }
+
+            /// Handle monthly quests reset time
+            if (currentGameTime > _nextMonthlyQuestReset)
+            {
+                ResetMonthlyQuests();
+            }
         }
 
-        /// Handle weekly quests reset time
-        if (currentGameTime > _nextWeeklyQuestReset)
+        if (currentGameTime > _nextRandomBGReset)
         {
-            ResetWeeklyQuests();
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Reset random BG"));
+            ResetRandomBG();
         }
 
-        /// Handle monthly quests reset time
-        if (currentGameTime > _nextMonthlyQuestReset)
+        if (currentGameTime > _nextCalendarOldEventsDeletionTime)
         {
-            ResetMonthlyQuests();
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Delete old calendar events"));
+            CalendarDeleteOldEvents();
         }
-    }
 
-    if (currentGameTime > _nextRandomBGReset)
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Reset random BG"));
-        ResetRandomBG();
-    }
+        if (currentGameTime > _nextGuildReset)
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Reset guild cap"));
+            ResetGuildCap();
+        }
 
-    if (currentGameTime > _nextCalendarOldEventsDeletionTime)
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Delete old calendar events"));
-        CalendarDeleteOldEvents();
-    }
+        {
+            // pussywizard: handle expired auctions, auctions expired when realm was offline are also handled here (not during loading when many required things aren't loaded yet)
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update expired auctions"));
+            sAuctionMgr->Update(diff);
+        }
 
-    if (currentGameTime > _nextGuildReset)
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Reset guild cap"));
-        ResetGuildCap();
-    }
-
-    {
-        // pussywizard: handle expired auctions, auctions expired when realm was offline are also handled here (not during loading when many required things aren't loaded yet)
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update expired auctions"));
-        sAuctionMgr->Update(diff);
-    }
-
-    if (currentGameTime > _mail_expire_check_timer)
-    {
-        sMailMgr->ReturnOrDeleteOldMails(true);
-        _mail_expire_check_timer = currentGameTime + 6h;
+        if (currentGameTime > _mail_expire_check_timer)
+        {
+            sMailMgr->ReturnOrDeleteOldMails(true);
+            _mail_expire_check_timer = currentGameTime + 6h;
+        }
     }
 
     {
@@ -1244,6 +1249,7 @@ void World::Update(uint32 diff)
         }
     }
 
+    if (!simFastForward)
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update LFG 0"));
         sLFGMgr->Update(diff, 0); // pussywizard: remove obsolete stuff before finding compatibility during map update
@@ -1255,7 +1261,7 @@ void World::Update(uint32 diff)
         sMapMgr->Update(diff);
     }
 
-    if (getBoolConfig(CONFIG_AUTOBROADCAST))
+    if (!simFastForward && getBoolConfig(CONFIG_AUTOBROADCAST))
     {
         if (_timers[WUPDATE_AUTOBROADCAST].Passed())
         {
@@ -1265,29 +1271,32 @@ void World::Update(uint32 diff)
         }
     }
 
+    if (!simFastForward)
     {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update battlegrounds"));
-        sBattlegroundMgr->Update(diff);
-    }
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update battlegrounds"));
+            sBattlegroundMgr->Update(diff);
+        }
 
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update outdoor pvp"));
-        sOutdoorPvPMgr->Update(diff);
-    }
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update outdoor pvp"));
+            sOutdoorPvPMgr->Update(diff);
+        }
 
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update worldstate"));
-        sWorldState->Update(diff);
-    }
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update worldstate"));
+            sWorldState->Update(diff);
+        }
 
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update battlefields"));
-        sBattlefieldMgr->Update(diff);
-    }
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update battlefields"));
+            sBattlefieldMgr->Update(diff);
+        }
 
-    {
-        METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update LFG 2"));
-        sLFGMgr->Update(diff, 2); // pussywizard: handle created proposals
+        {
+            METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update LFG 2"));
+            sLFGMgr->Update(diff, 2); // pussywizard: handle created proposals
+        }
     }
 
     {
@@ -1297,7 +1306,7 @@ void World::Update(uint32 diff)
     }
 
     /// <li> Update uptime table
-    if (_timers[WUPDATE_UPTIME].Passed())
+    if (!simFastForward && _timers[WUPDATE_UPTIME].Passed())
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update uptime"));
 
@@ -1318,7 +1327,7 @@ void World::Update(uint32 diff)
     }
 
     ///- Process Game events when necessary
-    if (_timers[WUPDATE_EVENTS].Passed())
+    if (!simFastForward && _timers[WUPDATE_EVENTS].Passed())
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update game events"));
         _timers[WUPDATE_EVENTS].Reset();                   // to give time for Update() to be processed
@@ -1339,6 +1348,7 @@ void World::Update(uint32 diff)
         sScriptMgr->OnModuleDatabasesKeepAlive();
     }
 
+    if (!simFastForward)
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update instance reset times"));
         // update the instance reset times

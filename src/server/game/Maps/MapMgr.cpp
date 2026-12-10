@@ -250,6 +250,16 @@ Map::EnterState MapMgr::PlayerCannotEnter(uint32 mapid, Player* player, bool log
 
 void MapMgr::Update(uint32 diff)
 {
+    if (Acore::SimClock::IsFastForwarding() && _simFocusInstanceId != 0)
+    {
+        if (Map* simMap = FindMap(_simFocusMapId, _simFocusInstanceId))
+        {
+            simMap->Update(diff, diff);
+            simMap->DelayedUpdate(diff);
+        }
+        return;
+    }
+
     for (uint8 i = 0; i < 4; ++i)
         i_timer[i].Update(diff);
 

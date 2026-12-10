@@ -152,6 +152,11 @@ public:
 
     MapUpdater* GetMapUpdater() { return &m_updater; }
 
+    // Headless RaidSim fast-forward focus: when set alongside SimClock::IsFastForwarding(),
+    // MapMgr::Update updates only this single raid instance map directly each tick.
+    void SetSimFocusMap(uint32 mapId, uint32 instanceId) { _simFocusMapId = mapId; _simFocusInstanceId = instanceId; }
+    void ClearSimFocusMap() { _simFocusMapId = 0; _simFocusInstanceId = 0; }
+
     template<typename Worker>
     void DoForAllMaps(Worker&& worker);
 
@@ -172,6 +177,8 @@ private:
     MapMapType i_maps;
     IntervalTimer i_timer[4]; // continents, bgs/arenas, instances, total from the beginning
     uint8 mapUpdateStep;
+    uint32 _simFocusMapId = 0;
+    uint32 _simFocusInstanceId = 0;
 
     InstanceIds _instanceIds;
     uint32 _nextInstanceId;

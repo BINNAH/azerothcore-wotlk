@@ -72,6 +72,29 @@ namespace Acore::Time
 
 AC_COMMON_API struct tm* localtime_r(time_t const* time, struct tm* result);
 
+namespace Acore::SimClock
+{
+    // Monotonic virtual time offset (ms) added to simulation clocks during headless fast-forward.
+    // Strictly non-decreasing so virtual timestamps never jump backwards.
+    AC_COMMON_API int64 GetOffsetMs();
+    AC_COMMON_API void AddOffsetMs(int64 deltaMs);
+
+    // True while WorldUpdateLoop is actively accelerating ticks.
+    AC_COMMON_API bool IsFastForwarding();
+    AC_COMMON_API void SetFastForwarding(bool active);
+
+    // Target simulation speed multiplier:
+    //   1.0f  = normal 1x real-time (disabled)
+    //   >1.0f = capped fast-forward multiplier (e.g. 5.0f = 5x)
+    //   0.0f  = unthrottled max CPU speed
+    AC_COMMON_API void SetTargetSpeed(float speed);
+    AC_COMMON_API float GetTargetSpeed();
+
+    // Virtual game-ms advanced per World::Update tick during fast-forward (default 15ms).
+    AC_COMMON_API void SetStepMs(uint32 stepMs);
+    AC_COMMON_API uint32 GetStepMs();
+}
+
 inline TimePoint GetApplicationStartTime()
 {
     using namespace std::chrono;
@@ -81,11 +104,23 @@ inline TimePoint GetApplicationStartTime()
     return ApplicationStartTime;
 }
 
-inline Milliseconds GetTimeMS()
+inline Milliseconds GetRealTimeMS()
 {
     using namespace std::chrono;
 
     return duration_cast<milliseconds>(steady_clock::now() - GetApplicationStartTime());
+}
+
+inline uint32 getRealMSTime()
+{
+    return uint32(GetRealTimeMS().count());
+}
+
+inline Milliseconds GetTimeMS()
+{
+    using namespace std::chrono;
+
+    return GetRealTimeMS() + milliseconds(Acore::SimClock::GetOffsetMs());
 }
 
 inline Milliseconds GetMSTimeDiff(Milliseconds oldMSTime, Milliseconds newMSTime)
@@ -102,9 +137,7 @@ inline Milliseconds GetMSTimeDiff(Milliseconds oldMSTime, Milliseconds newMSTime
 
 inline uint32 getMSTime()
 {
-    using namespace std::chrono;
-
-    return uint32(duration_cast<milliseconds>(steady_clock::now() - GetApplicationStartTime()).count());
+    return uint32(GetTimeMS().count());
 }
 
 inline uint32 getMSTimeDiff(uint32 oldMSTime, uint32 newMSTime)
@@ -141,7 +174,7 @@ inline Milliseconds GetMSTimeDiffToNow(Milliseconds oldMSTime)
 inline Seconds GetEpochTime()
 {
     using namespace std::chrono;
-    return duration_cast<Seconds>(system_clock::now().time_since_epoch());
+    return duration_cast<Seconds>(system_clock::now().time_since_epoch() + milliseconds(Acore::SimClock::GetOffsetMs()));
 }
 
 struct IntervalTimer

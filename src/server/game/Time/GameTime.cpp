@@ -63,9 +63,14 @@ namespace GameTime
 
     void UpdateGameTimers()
     {
-        GameTime = GetEpochTime();
-        GameMSTime = GetTimeMS();
-        GameTimeSystemPoint = system_clock::now();
-        GameTimeSteadyPoint = steady_clock::now();
+        int64 const offsetMs = Acore::SimClock::GetOffsetMs();
+        milliseconds const offset(offsetMs);
+        TimePoint const realSteady = steady_clock::now();
+        SystemTimePoint const realSystem = system_clock::now();
+
+        GameTimeSteadyPoint = realSteady + offset;
+        GameTimeSystemPoint = realSystem + offset;
+        GameMSTime = duration_cast<milliseconds>(GameTimeSteadyPoint - StartSteadyPoint);
+        GameTime = duration_cast<Seconds>(GameTimeSystemPoint.time_since_epoch());
     }
 }
