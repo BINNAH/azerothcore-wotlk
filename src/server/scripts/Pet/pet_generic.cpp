@@ -24,6 +24,7 @@
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
 #include <unordered_map>
@@ -63,9 +64,10 @@ struct npc_pet_gen_soul_trader_beacon : public ScriptedAI
 
     Player* GetOwner() const { return ObjectAccessor::GetPlayer(*me, ownerGUID); }
 
-    void SpellHitTarget(Unit* target, SpellInfo const* spellInfo) override
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spellInfo) override
     {
-        if (spellInfo->Id == SPELL_STEAL_ESSENCE_VISUAL && target == me)
+        // Handle the kill notification from the owner's kill aura (spell 50051)
+        if (spellInfo->Id == SPELL_OWNER_KILLED_INFORM)
         {
             Talk(1);
             events.ScheduleEvent(EVENT_ADD_TOKEN, 3s);
@@ -83,7 +85,10 @@ struct npc_pet_gen_soul_trader_beacon : public ScriptedAI
                 break;
             case EVENT_ADD_TOKEN:
                 me->RemoveAurasDueToSpell(SPELL_EMOTE_STATE_SWIM_RUN);
-                me->CastSpell(me, SPELL_CREATE_TOKEN, true);
+                // Cast the token creation spell on the player owner, not on the pet
+                if (Player* owner = GetOwner())
+                    me->CastSpell(owner, SPELL_CREATE_TOKEN, true);
+
                 Talk(2);
                 break;
         }
@@ -128,7 +133,7 @@ struct argentPonyBanner
 {
     uint32 achievement;
     uint32 spell;
-    const char* text;
+    char const* text;
 };
 
 static std::unordered_map<uint8, argentPonyBanner> argentBanners = {
@@ -180,14 +185,14 @@ struct npc_pet_gen_argent_pony_bridle : public ScriptedAI
                     _state = ARGENT_PONY_STATE_ENCH;
 
                     aura = (player->GetTeamId(true) == TEAM_ALLIANCE ? SPELL_AURA_TIRED_S : SPELL_AURA_TIRED_G);
-                    duration = player->GetSpellCooldownDelay(aura);
+                    duration = player->GetSpellHistory()->GetRemainingCooldown(aura);
                     me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_GOSSIP);
 
                     for (uint8 i = 0; i < 3; ++i)
                     {
                         if (player->GetTeamId(true) == TEAM_ALLIANCE)
                         {
-                            if (uint32 cooldown = player->GetSpellCooldownDelay(SPELL_AURA_POSTMAN_S + i))
+                            if (uint32 cooldown = player->GetSpellHistory()->GetRemainingCooldown(SPELL_AURA_POSTMAN_S + i))
                             {
                                 duration = cooldown;
                                 aura = SPELL_AURA_POSTMAN_S + i;
@@ -198,7 +203,7 @@ struct npc_pet_gen_argent_pony_bridle : public ScriptedAI
                         }
                         else
                         {
-                            if (uint32 cooldown = player->GetSpellCooldownDelay(SPELL_AURA_BANK_G + i))
+                            if (uint32 cooldown = player->GetSpellHistory()->GetRemainingCooldown(SPELL_AURA_BANK_G + i))
                             {
                                 duration = cooldown * IN_MILLISECONDS;
                                 aura = SPELL_AURA_BANK_G + i;
@@ -329,8 +334,8 @@ struct npc_pet_gen_argent_pony_bridle : public ScriptedAI
         if (spellId && !creature->HasAura(spellId))
         {
             creature->CastSpell(creature, spellId, true);
-            player->AddSpellCooldown(spellId, 0, 3 * MINUTE * IN_MILLISECONDS);
-            player->AddSpellCooldown(player->GetTeamId(true) ? SPELL_AURA_TIRED_G : SPELL_AURA_TIRED_S, 0, 3 * MINUTE * IN_MILLISECONDS + 4 * HOUR * IN_MILLISECONDS);
+            player->GetSpellHistory()->AddCooldown(spellId, 0, 3min);
+            player->GetSpellHistory()->AddCooldown(player->GetTeamId(true) ? SPELL_AURA_TIRED_G : SPELL_AURA_TIRED_S, 0, 3min + 4h);
             creature->DespawnOrUnsummon(180s);
         }
         return true;
@@ -825,16 +830,6 @@ struct npc_pet_darting_hatchling : public NullCreatureAI
     }
 };
 
-struct npc_pet_proto_drake_whelp : public NullCreatureAI
-{
-    npc_pet_proto_drake_whelp(Creature* c) : NullCreatureAI(c) { }
-
-    void Reset() override
-    {
-        me->SetAnimTier(AnimTier::Fly);
-    }
-};
-
 void AddSC_generic_pet_scripts()
 {
     RegisterCreatureAI(npc_pet_gen_soul_trader_beacon);
@@ -850,5 +845,4 @@ void AddSC_generic_pet_scripts()
     RegisterCreatureAI(npc_pet_gen_fetch_ball);
     RegisterCreatureAI(npc_pet_gen_moth);
     RegisterCreatureAI(npc_pet_darting_hatchling);
-    RegisterCreatureAI(npc_pet_proto_drake_whelp);
 }

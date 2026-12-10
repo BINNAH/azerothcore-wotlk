@@ -53,7 +53,11 @@ void GroupMgr::InitGroupIds()
 
 void GroupMgr::RegisterGroupId(ObjectGuid::LowType groupId)
 {
-    // Allocation was done in InitGroupIds()
+    // InitGroupIds() sizes the bitmap to the local MAX(guid) at startup. In cluster mode the
+    // group service assigns ids (auto-increment), which can exceed that bound, so grow on demand.
+    if (groupId >= _groupIds.size())
+        _groupIds.resize(groupId + 1);
+
     _groupIds[groupId] = true;
 
     // Groups are pulled in ascending order from db and _nextGroupId is initialized with 1,
@@ -108,8 +112,11 @@ void GroupMgr::LoadGroups()
         // Delete all groups with less than 2 members
         CharacterDatabase.DirectExecute("DELETE FROM `groups` WHERE guid NOT IN (SELECT guid FROM group_member GROUP BY guid HAVING COUNT(guid) > 1)");
 
-        // Delete invalid lfg_data
-        CharacterDatabase.DirectExecute("DELETE lfg_data FROM lfg_data LEFT JOIN `groups` ON lfg_data.guid = groups.guid WHERE groups.guid IS NULL OR groups.groupType <> 12");
+        // Delete invalid lfg_data. GROUPTYPE_LFG (8) is a flag: premade Dungeon Finder groups are saved
+        // without GROUPTYPE_LFG_RESTRICTED (4), so matching exactly 12 dropped their dungeon on restart.
+        CharacterDatabase.DirectExecute("DELETE lfg_data FROM lfg_data "
+                                        "LEFT JOIN `groups` ON lfg_data.guid = groups.guid "
+                                        "WHERE groups.guid IS NULL OR (groups.groupType & 8) = 0");
         // CharacterDatabase.DirectExecute("DELETE `groups` FROM `groups` LEFT JOIN lfg_data ON groups.guid = lfg_data.guid WHERE groups.groupType=12 AND lfg_data.guid IS NULL"); // group should be left so binds are cleared when disbanded
 
         InitGroupIds();

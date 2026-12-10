@@ -107,8 +107,8 @@ void WorldSession::HandleUseItemOpcode(WorldPacket& recvPacket)
     }
 
     // try queue spell if it can't be executed right now
-    if (!_player->CanExecutePendingSpellCastRequest(spellInfo))
-        if (_player->CanRequestSpellCast(spellInfo))
+    if (!_player->CanExecutePendingSpellCastRequest(spellInfo, pItem->GetEntry()))
+        if (_player->CanRequestSpellCast(spellInfo, pItem->GetEntry()))
         {
             WorldPacket packetCopy(recvPacket); // Copy the packet
             packetCopy.rpos(0); // Reset read position to the start of the buffer.
@@ -116,7 +116,9 @@ void WorldSession::HandleUseItemOpcode(WorldPacket& recvPacket)
                 spellId,
                 spellInfo->GetCategory(),
                 std::move(packetCopy), // Move ownership of copied packet
-                true // itemCast
+                true, // itemCast
+                false,
+                pItem->GetEntry()
             );
             return;
         }
@@ -211,13 +213,6 @@ void WorldSession::HandleOpenItemOpcode(WorldPacket& recvPacket)
     if (pUser->m_mover != pUser)
         return;
 
-    // xinef: additional check, client outputs message on its own
-    if (!pUser->IsAlive())
-    {
-        pUser->SendEquipError(EQUIP_ERR_YOU_ARE_DEAD, nullptr, nullptr);
-        return;
-    }
-
     uint8 bagIndex, slot;
 
     recvPacket >> bagIndex >> slot;
@@ -228,6 +223,15 @@ void WorldSession::HandleOpenItemOpcode(WorldPacket& recvPacket)
     if (!item)
     {
         pUser->SendEquipError(EQUIP_ERR_ITEM_NOT_FOUND, nullptr, nullptr);
+        return;
+    }
+
+    // The client locks the item when it sends CMSG_OPEN_ITEM and only unlocks it on a loot
+    // response for that item's guid, so a plain equip error would leave it grayed out until /reload.
+    if (!pUser->IsAlive())
+    {
+        pUser->SendEquipError(EQUIP_ERR_YOU_ARE_DEAD, item, nullptr);
+        pUser->SendLootRelease(item->GetGUID());
         return;
     }
 
@@ -333,6 +337,10 @@ void WorldSession::HandleGameObjectUseOpcode(WorldPacket& recvData)
 
     if (GameObject* obj = GetPlayer()->GetMap()->GetGameObject(guid))
     {
+        // despawned objects cannot be used (they are still visible and clickable for gamemasters)
+        if (!obj->isSpawned())
+            return;
+
         if (!obj->IsWithinDistInMap(GetPlayer(), obj->GetInteractionDistance()))
             return;
 
@@ -358,6 +366,10 @@ void WorldSession::HandleGameobjectReportUse(WorldPacket& recvPacket)
 
     GameObject* go = GetPlayer()->GetMap()->GetGameObject(guid);
     if (!go)
+        return;
+
+    // despawned objects cannot be used (they are still visible and clickable for gamemasters)
+    if (!go->isSpawned())
         return;
 
     // Prevent use of GameObject if it is not selectable. Fixes hack.
@@ -477,7 +489,7 @@ void WorldSession::HandleCastSpellOpcode(WorldPacket& recvPacket)
         // pussywizard: casting player's spells from vehicle when seat allows it
         // if ANYTHING CHANGES in this function, INFORM ME BEFORE applying!!!
         if (Vehicle* veh = mover->GetVehicleKit())
-            if (const VehicleSeatEntry* seat = veh->GetSeatForPassenger(_player))
+            if (VehicleSeatEntry const* seat = veh->GetSeatForPassenger(_player))
                 if (seat->m_flags & VEHICLE_SEAT_FLAG_CAN_ATTACK || spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_OPEN_LOCK /*allow looting from vehicle, but only if player has required spell (all necessary opening spells are in playercreateinfo_spell)*/)
                     if ((mover->IsCreature() && !mover->ToCreature()->HasSpell(spellId)) || spellInfo->IsPassive()) // the creature can't cast that spell, check player instead
                     {
