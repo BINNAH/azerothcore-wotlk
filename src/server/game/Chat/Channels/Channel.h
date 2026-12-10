@@ -217,6 +217,8 @@ public:
     static void CleanOldChannelsInDB();
     void ToggleModeration(Player* p);
 
+    [[nodiscard]] bool IsOn(ObjectGuid who) const { return playersStore.find(who) != playersStore.end(); }
+
     // pussywizard:
     void AddWatching(Player* p);
     void RemoveWatching(Player* p);
@@ -269,7 +271,6 @@ private:
 
     bool ShouldAnnouncePlayer(Player const* player) const;
 
-    [[nodiscard]] bool IsOn(ObjectGuid who) const { return playersStore.find(who) != playersStore.end(); }
     [[nodiscard]] bool IsBanned(ObjectGuid guid) const;
 
     void UpdateChannelInDB() const;
