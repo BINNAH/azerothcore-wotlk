@@ -95,7 +95,7 @@ public:
             });
 
             ScheduleTimedEvent(7s, 15s, [&]{
-                if (!me->HasAura(SPELL_WIDOWS_EMBRACE))
+                if (!me->HasAura(sSpellMgr->GetSpellIdForDifficulty(SPELL_WIDOWS_EMBRACE, me)))
                     DoCastVictim(SPELL_POISON_BOLT_VOLLEY);
             }, 7s, 15s);
 
@@ -104,7 +104,7 @@ public:
             }, 8s, 18s);
 
             scheduler.Schedule(60s, 80s, GROUP_FRENZY, [this](TaskContext context) {
-                if (!me->HasAura(SPELL_WIDOWS_EMBRACE))
+                if (!me->HasAura(sSpellMgr->GetSpellIdForDifficulty(SPELL_WIDOWS_EMBRACE, me)))
                 {
                     Talk(SAY_FRENZY);
                     Talk(EMOTE_FRENZY);
