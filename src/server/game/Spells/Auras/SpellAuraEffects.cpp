@@ -16,6 +16,7 @@
  */
 
 #include "SpellAuraEffects.h"
+#include "AuraBreakContext.h"
 #include "AreaDefines.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
@@ -6792,8 +6793,11 @@ void AuraEffect::HandlePeriodicManaLeechAuraTick(Unit* target, Unit* caster) con
         target->AddThreat(caster, float(gainedAmount) * 0.5f, GetSpellInfo()->GetSchoolMask(), GetSpellInfo());
     }
 
-    // remove CC auras
-    target->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TAKE_DAMAGE);
+    // A resource drain can remove CC without a health damage event.
+    {
+        AuraBreakContext drain(target, caster, GetSpellInfo(), 0);
+        target->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TAKE_DAMAGE);
+    }
 
     // Drain Mana
     if (m_spellInfo->SpellFamilyName == SPELLFAMILY_WARLOCK
@@ -6931,7 +6935,12 @@ void AuraEffect::HandleBreakableCCAuraProc(AuraApplication* aurApp, ProcEventInf
     int32 const damageLeft = GetAmount() - static_cast<int32>(eventInfo.GetDamageInfo()->GetDamage());
 
     if (damageLeft <= 0)
+    {
+        DamageInfo const* damage = eventInfo.GetDamageInfo();
+        AuraBreakContext hit(aurApp->GetTarget(), damage->GetAttacker(), damage->GetSpellInfo(),
+            damage->GetDamage(), aurApp);
         aurApp->GetTarget()->RemoveAura(aurApp);
+    }
     else
         SetAmount(damageLeft);
 }

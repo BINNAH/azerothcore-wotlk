@@ -19,6 +19,7 @@
 #include "AbstractFollower.h"
 #include "AreaDefines.h"
 #include "ArenaSpectator.h"
+#include "AuraBreakContext.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
@@ -1053,6 +1054,15 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
     if (victim->IsCreature() && attacker != victim && victim->IsPet() && victim->IsAlive() && !skipCombat)
         victim->ToPet()->AI()->AttackedBy(attacker);
 
+    auto interruptByDamage = [&](uint32 flag)
+    {
+        if (victim->m_interruptMask & flag)
+        {
+            AuraBreakContext hit(victim, attacker, spellProto, damage);
+            victim->RemoveAurasWithInterruptFlags(flag, spellProto ? spellProto->Id : 0);
+        }
+    };
+
     if (damagetype != NODAMAGE)
     {
         // interrupting auras with AURA_INTERRUPT_FLAG_DAMAGE before checking !damage (absorbed damage breaks that type of auras)
@@ -1062,10 +1072,10 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
                 attacker->DealDamageShieldDamage(victim);
 
             if (!spellProto->HasAttribute(SPELL_ATTR4_DAMAGE_DOESNT_BREAK_AURAS))
-                victim->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TAKE_DAMAGE, spellProto->Id);
+                interruptByDamage(AURA_INTERRUPT_FLAG_TAKE_DAMAGE);
         }
         else
-            victim->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TAKE_DAMAGE, 0);
+            interruptByDamage(AURA_INTERRUPT_FLAG_TAKE_DAMAGE);
 
         // interrupt spells with SPELL_INTERRUPT_FLAG_ABORT_ON_DMG on absorbed damage (no dots)
         if (!damage && damagetype != DOT && cleanDamage && cleanDamage->absorbed_damage)
@@ -1280,7 +1290,7 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
         victim->ModifyHealth(- (int32)damage);
 
         if (damagetype == DIRECT_DAMAGE || damagetype == SPELL_DIRECT_DAMAGE)
-            victim->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_DIRECT_DAMAGE, spellProto ? spellProto->Id : 0);
+            interruptByDamage(AURA_INTERRUPT_FLAG_DIRECT_DAMAGE);
 
         if (!victim->IsPlayer())
         {
@@ -4525,6 +4535,9 @@ void Unit::_AddAura(UnitAura* aura, Unit* caster)
             if ((*itr) != aura &&
                     (*itr)->IsSingleTargetWith(aura))
             {
+                auto const* previous = (*itr)->GetApplicationOfTarget((*itr)->GetOwner()->GetGUID());
+                AuraBreakContext replacement(nullptr, caster, aura->GetSpellInfo(), 0, previous,
+                    AuraBreakContext::Cause::Replaced);
                 (*itr)->Remove();
                 itr = scAuras.begin();
             }
@@ -5034,6 +5047,8 @@ void Unit::RemoveAurasDueToSpellByDispel(uint32 spellId, uint32 dispellerSpellId
             // Call OnDispel hook on AuraScript
             aura->CallScriptDispel(&dispelInfo);
 
+            AuraBreakContext dispel(this, dispeller, sSpellMgr->GetSpellInfo(dispellerSpellId), 0,
+                aura->GetApplicationOfTarget(GetGUID()), AuraBreakContext::Cause::Dispel);
             if (aura->GetSpellInfo()->HasAttribute(SPELL_ATTR7_DISPEL_REMOVES_CHARGES))
                 aura->ModCharges(-dispelInfo.GetRemovedCharges(), AURA_REMOVE_BY_ENEMY_SPELL);
             else
@@ -5304,12 +5319,18 @@ void Unit::RemoveAurasWithInterruptFlags(uint32 flag, uint32 except, bool isAuto
     // interrupt auras
     for (AuraApplicationList::iterator iter = m_interruptableAuras.begin(); iter != m_interruptableAuras.end();)
     {
-        Aura* aura = (*iter)->GetBase();
+        AuraApplication* application = *iter;
+        Aura* aura = application->GetBase();
         ++iter;
         if ((aura->GetSpellInfo()->AuraInterruptFlags & flag) && (!except || aura->GetId() != except))
         {
             uint32 removedAuras = m_removedAurasCount;
+            AuraBreakContext* hit = AuraBreakContext::Pending(this);
+            if (hit)
+                hit->SetApplication(application);
             RemoveAura(aura);
+            if (hit)
+                hit->SetApplication(nullptr);
             if (m_removedAurasCount > removedAuras + 1)
                 iter = m_interruptableAuras.begin();
         }
