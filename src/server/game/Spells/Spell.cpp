@@ -21,6 +21,7 @@
 #include "Battleground.h"
 #include "CellImpl.h"
 #include "CharmInfo.h"
+#include "CombatObservation.h"
 #include "Common.h"
 #include "ConditionMgr.h"
 #include "DisableMgr.h"
@@ -2785,6 +2786,11 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
         }
     }
 
+    if (CombatObservation::Observer.load(std::memory_order_relaxed) && caster && caster->IsCreature() &&
+        effectUnit->IsPlayer())
+        CombatObservation::Emit("resolution", nullptr, caster, effectUnit, m_spellInfo, m_spellInfo->Id, missInfo,
+            spellHitTarget != nullptr);
+
     // Do not take combo points on dodge and miss
     if (missInfo != SPELL_MISS_NONE && m_needComboPoints && m_targets.GetUnitTargetGUID() == target->targetGUID)
     {
@@ -2886,6 +2892,7 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
             }
 
             int32 gain = caster->HealBySpell(healInfo, crit);
+            CombatObservation::Emit("direct", this, caster, unitTarget, m_spellInfo, gain, healInfo.GetAbsorb());
             float threat = float(gain) * 0.5f;
             if (caster->IsClass(CLASS_PALADIN))
                 threat *= 0.5f;
@@ -2917,6 +2924,8 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
             if (unitTarget->IsImmunedToDamage(caster, m_spellInfo))
             {
                 m_damage = 0;
+                if (unitTarget->IsPlayer() && caster->IsCreature())
+                    CombatObservation::Emit("immune_damage", nullptr, caster, unitTarget, m_spellInfo, m_spellInfo->Id);
 
                 // no packet found in sniffs
             }
@@ -2948,6 +2957,9 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
                 }
 
                 Unit::DealDamageMods(damageInfo.target, damageInfo.damage, &damageInfo.absorb);
+                if (unitTarget->IsPlayer() && caster->IsCreature())
+                    CombatObservation::Emit("mitigation", nullptr, caster, unitTarget, m_spellInfo, m_spellInfo->Id,
+                        damageInfo.damage, damageInfo.absorb);
 
                 // xinef: health leech handling
                 if (m_spellInfo->HasEffect(SPELL_EFFECT_HEALTH_LEECH))
@@ -3042,7 +3054,9 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
             m_damage = 0;
         else
         {
-            uint32 damage = uint32(m_damage);
+            // Match Unit::CalculateSpellDamageTaken before armor, absorbs and resists.
+            sScriptMgr->ModifySpellDamageTaken(unitTarget, nullptr, m_damage, m_spellInfo);
+            uint32 damage = uint32(std::max(m_damage, 0));
             if (m_spellSchoolMask & SPELL_SCHOOL_MASK_NORMAL)
                 damage = Unit::CalcArmorReducedDamage(nullptr, unitTarget, damage, m_spellInfo, m_caster->getLevelForTarget(unitTarget));
 
@@ -3785,6 +3799,8 @@ SpellCastResult Spell::prepare(SpellCastTargets const* targets, AuraEffect const
 
     // set timer base at cast time
     ReSetTimer();
+    CombatObservation::Emit("begin", this, unitCaster, m_targets.GetUnitTarget(), m_spellInfo, m_casttime,
+                            int32(IsTriggered()) | (int32(m_spellInfo->IsChanneled()) << 1));
 
     LOG_DEBUG("spells.aura", "Spell::prepare: spell id {} source {} caster {} customCastFlags {} mask {}", m_spellInfo->Id, m_caster->GetEntry(), m_originalCaster ? m_originalCaster->GetEntry() : -1, _triggeredCastFlags, m_targets.GetTargetMask());
 
@@ -3864,6 +3880,7 @@ void Spell::cancel(bool bySelf)
     if (m_spellState == SPELL_STATE_FINISHED)
         return;
 
+    CombatObservation::Emit("cancel", this);
     uint32 oldState = m_spellState;
     m_spellState = SPELL_STATE_FINISHED;
 
@@ -4118,6 +4135,7 @@ void Spell::_cast(bool skipCheck)
         modOwner->SetSpellModTakingSpell(this, true);
 
     PrepareScriptHitHandlers();
+    CombatObservation::Emit("launch", this);
 
     HandleLaunchPhase();
 
@@ -4650,6 +4668,7 @@ void Spell::finish(bool ok)
     if (m_spellState == SPELL_STATE_FINISHED)
         return;
 
+    CombatObservation::Emit(ok ? "finish" : "failed", this);
     // the state must be set even for non-unit casters, otherwise the SpellEvent
     // never finishes and re-executes the spell every update tick
     m_spellState = SPELL_STATE_FINISHED;
@@ -4855,6 +4874,9 @@ void Spell::SendCastResult(Player* caster, SpellInfo const* spellInfo, uint8 cas
 
 void Spell::SendCastResult(SpellCastResult result)
 {
+    if (result != SPELL_CAST_OK)
+        CombatObservation::Emit("failure", this, nullptr, nullptr, nullptr, result);
+
     Unit* unitCaster = m_caster->ToUnit();
     if (!unitCaster)
         return;
@@ -5588,7 +5610,11 @@ void Spell::TakePower()
     }
 
     if (hit)
-        unitCaster->ModifyPower(PowerType, -m_powerCost);
+    {
+        int32 const spent = unitCaster->ModifyPower(PowerType, -m_powerCost);
+        if (PowerType == POWER_MANA)
+            CombatObservation::Emit("spent", this, unitCaster, nullptr, m_spellInfo, -spent);
+    }
     else
         unitCaster->ModifyPower(PowerType, -irand(0, m_powerCost / 4));
 
@@ -7482,6 +7508,8 @@ SpellCastResult Spell::CheckRange(bool strict)
     {
         if (target != m_caster && unitCaster)
         {
+            CombatObservation::Emit("range", this, unitCaster, target, m_spellInfo, int32(min_range * 100),
+                                    int32(max_range * 100), strict);
             // A vehicle passenger can neither turn nor move, and their stored position and
             // orientation can be stale; never fail range or facing against the vehicle
             // carrying them (e.g. Yogg-Saron's Constrictor Tentacle grab).

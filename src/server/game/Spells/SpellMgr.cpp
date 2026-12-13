@@ -16,12 +16,12 @@
  */
 
 #include "SpellMgr.h"
-#include "Log.h"
 #include "BattlefieldMgr.h"
 #include "BattlegroundIC.h"
 #include "Chat.h"
 #include "DBCStores.h"
 #include "InstanceScript.h"
+#include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "RaceMgr.h"
@@ -34,6 +34,14 @@
 #include "World.h"
 
 #include <algorithm>
+#include <vector>
+
+namespace
+{
+    // Rebuilt alongside the singleton's source tables, including on reload.
+    std::vector<uint64> spellGroupMasks;
+    std::vector<SpellProcEntry const*> spellProcById;
+}
 
 bool IsPrimaryProfessionSkill(uint32 skill)
 {
@@ -825,45 +833,52 @@ SpellGroupStackRule SpellMgr::CheckSpellGroupStackRules(SpellInfo const* spellIn
     ASSERT(spellInfo1);
     ASSERT(spellInfo2);
 
-    uint32 spell_id1 = spellInfo1->GetFirstRankSpell()->Id;
-    uint32 spell_id2 = spellInfo2->GetFirstRankSpell()->Id;
+    uint32 const first = spellInfo1->GetFirstRankSpell()->Id;
+    uint32 const second = spellInfo2->GetFirstRankSpell()->Id;
 
-    // find SpellGroups which are common for both spells
-    SpellSpellGroupMapBounds spellGroup1 = GetSpellSpellGroupMapBounds(spell_id1);
-    std::set<SpellGroup> groups;
-    for (SpellSpellGroupMap::const_iterator itr = spellGroup1.first; itr != spellGroup1.second; ++itr)
+    // Disjoint masks prove there is no common group. Colliding bits still use the exact rules.
+    if (first >= spellGroupMasks.size() || second >= spellGroupMasks.size() ||
+        !(spellGroupMasks[first] & spellGroupMasks[second]))
+        return SPELL_GROUP_STACK_RULE_DEFAULT;
+
+    auto const groups1 = mSpellSpellGroup.equal_range(first);
+    auto const groups2 = mSpellSpellGroup.equal_range(second);
+    auto contains = [](SpellSpellGroupMapBounds const& range, SpellGroup group)
     {
-        if (IsSpellMemberOfSpellGroup(spell_id2, itr->second))
+        return std::any_of(range.first, range.second, [group](auto const& entry) { return entry.second == group; });
+    };
+
+    // Preserve the lowest group ID with a non-default rule, independent of hash iteration order.
+    SpellGroup selected = SPELL_GROUP_NONE;
+    SpellGroupStackRule rule = SPELL_GROUP_STACK_RULE_DEFAULT;
+    for (auto itr = groups1.first; itr != groups1.second; ++itr)
+    {
+        SpellGroup const group = itr->second;
+        if ((rule && group >= selected) || !contains(groups2, group))
+            continue;
+
+        SpellGroupStackRule const candidate = GetSpellGroupStackRule(group);
+        if (!candidate)
+            continue;
+
+        // A shared child shadows its parent even when the child has no explicit rule.
+        auto const members = GetSpellGroupSpellMapBounds(group);
+        bool const shadowed = std::any_of(members.first, members.second, [&](auto const& member)
         {
-            bool add = true;
-            SpellGroupSpellMapBounds groupSpell = GetSpellGroupSpellMapBounds(itr->second);
-            for (SpellGroupSpellMap::const_iterator itr2 = groupSpell.first; itr2 != groupSpell.second; ++itr2)
-            {
-                if (itr2->second < 0)
-                {
-                    SpellGroup currGroup = (SpellGroup)abs(itr2->second);
-                    if (IsSpellMemberOfSpellGroup(spell_id1, currGroup) && IsSpellMemberOfSpellGroup(spell_id2, currGroup))
-                    {
-                        add = false;
-                        break;
-                    }
-                }
-            }
-            if (add)
-                groups.insert(itr->second);
+            if (member.second >= 0)
+                return false;
+
+            SpellGroup const child = static_cast<SpellGroup>(-member.second);
+            return contains(groups1, child) && contains(groups2, child);
+        });
+
+        if (!shadowed)
+        {
+            selected = group;
+            rule = candidate;
         }
     }
 
-    SpellGroupStackRule rule = SPELL_GROUP_STACK_RULE_DEFAULT;
-
-    for (std::set<SpellGroup>::iterator itr = groups.begin(); itr!= groups.end(); ++itr)
-    {
-        SpellGroupStackMap::const_iterator found = mSpellGroupStack.find(*itr);
-        if (found != mSpellGroupStack.end())
-            rule = found->second;
-        if (rule)
-            break;
-    }
     return rule;
 }
 
@@ -878,10 +893,7 @@ SpellGroupStackRule SpellMgr::GetSpellGroupStackRule(SpellGroup group) const
 
 SpellProcEntry const* SpellMgr::GetSpellProcEntry(uint32 spellId) const
 {
-    SpellProcMap::const_iterator itr = mSpellProcMap.find(spellId);
-    if (itr != mSpellProcMap.end())
-        return &itr->second;
-    return nullptr;
+    return spellId < spellProcById.size() ? spellProcById[spellId] : nullptr;
 }
 
 bool SpellMgr::CanSpellTriggerProcOnEvent(SpellProcEntry const& procEntry, ProcEventInfo& eventInfo) const
@@ -1713,6 +1725,7 @@ void SpellMgr::LoadSpellGroups()
 {
     uint32 oldMSTime = getMSTime();
 
+    spellGroupMasks.assign(GetSpellInfoStoreSize(), 0);
     mSpellSpellGroup.clear();                                  // need for reload case
     mSpellGroupSpell.clear();
 
@@ -1783,6 +1796,7 @@ void SpellMgr::LoadSpellGroups()
         {
             ++count;
             mSpellSpellGroup.emplace(*spellItr, SpellGroup(*groupItr));
+            spellGroupMasks[*spellItr] |= uint64(1) << (*groupItr % 64);
         }
     }
 
@@ -2048,6 +2062,7 @@ void SpellMgr::LoadSpellProcs()
 {
     uint32 oldMSTime = getMSTime();
 
+    spellProcById.assign(GetSpellInfoStoreSize(), nullptr);
     mSpellProcMap.clear();                             // need for reload case
 
     //                                                 0        1           2                3                 4                 5                 6          7              8              9         10              11                  12             13      14        15
@@ -2328,6 +2343,9 @@ void SpellMgr::LoadSpellProcs()
         mSpellProcMap[spellInfo->Id] = procEntry;
         ++count;
     }
+
+    for (auto const& [id, entry] : mSpellProcMap)
+        spellProcById[id] = &entry;
 
     LOG_INFO("server.loading", ">> Generated spell proc data for {} spells in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");

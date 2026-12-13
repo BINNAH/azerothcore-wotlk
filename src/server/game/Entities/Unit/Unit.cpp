@@ -38,6 +38,8 @@
 #include "DisableMgr.h"
 #include "DynamicVisibility.h"
 #include "Errors.h"
+#include "CombatObservation.h"
+#include "EnergizeObservation.h"
 #include "GameObjectAI.h"
 #include "GameTime.h"
 #include "GridNotifiersImpl.h"
@@ -1025,6 +1027,9 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
         if (attacker && attacker->IsAIEnabled)
             attacker->GetAI()->DamageDealt(victim, damage, damagetype, damageSchoolMask);
     }
+
+    if (cleanDamage && cleanDamage->absorbed_damage)
+        CombatObservation::Emit("absorb", nullptr, attacker, victim, spellProto, cleanDamage->absorbed_damage);
 
     // Hook for OnDamage Event
     sScriptMgr->OnDamage(attacker, victim, damage);
@@ -8247,6 +8252,8 @@ int32 Unit::HealBySpell(HealInfo& healInfo, bool critical)
 
     int32 gain = Unit::DealHeal(healInfo.GetHealer(), healInfo.GetTarget(), healInfo.GetHeal());
     healInfo.SetEffectiveHeal(gain);
+    CombatObservation::Emit("effect", nullptr, healInfo.GetHealer(), healInfo.GetTarget(), healInfo.GetSpellInfo(),
+                            gain, healInfo.GetHeal(), healInfo.GetAbsorb());
 
     SendHealSpellLog(healInfo, critical);
     return gain;
@@ -8268,7 +8275,9 @@ void Unit::SendEnergizeSpellLog(Unit* victim, uint32 spellID, uint32 damage, Pow
 
 void Unit::EnergizeBySpell(Unit* victim, uint32 spellID, uint32 damage, Powers powerType)
 {
-    victim->ModifyPower(powerType, damage, false);
+    int32 const gain = victim->ModifyPower(powerType, damage, false);
+    if (powerType == POWER_MANA)
+        EnergizeObservation::Mana(this, victim, spellID, damage, gain);
 
     // Happiness is internal hunter pet state, not combat assistance — energizing it must not generate threat
     if (powerType != POWER_HAPPINESS)

@@ -23,6 +23,7 @@
 #include "CellImpl.h"
 #include "CharmInfo.h"
 #include "Common.h"
+#include "EnergizeObservation.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "Log.h"
@@ -6844,6 +6845,8 @@ void AuraEffect::HandleObsModPowerAuraTick(Unit* target, Unit* caster) const
     target->SendPeriodicAuraLog(&pInfo);
 
     int32 gain = target->ModifyPower(PowerType, amount);
+    if (PowerType == POWER_MANA)
+        EnergizeObservation::Mana(caster, target, GetId(), amount, gain);
 
     if (caster)
         target->GetThreatMgr().ForwardThreatForAssistingMe(caster, float(gain) * 0.5f, GetSpellInfo(), true);
@@ -6878,6 +6881,8 @@ void AuraEffect::HandlePeriodicEnergizeAuraTick(Unit* target, Unit* caster) cons
     LOG_DEBUG("spells.aura.effect", "PeriodicTick: {} energize {} for {} dmg inflicted by {}",
                     GetCasterGUID().ToString(), target->GetGUID().ToString(), amount, GetId());
     int32 gain = target->ModifyPower(PowerType, amount);
+    if (PowerType == POWER_MANA)
+        EnergizeObservation::Mana(caster, target, GetId(), amount, gain);
 
     if (caster)
         target->GetThreatMgr().ForwardThreatForAssistingMe(caster, float(gain) * 0.5f, GetSpellInfo(), true);

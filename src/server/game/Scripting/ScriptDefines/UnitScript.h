@@ -70,7 +70,7 @@ public:
     // Called when Melee Damage is being Dealt
     virtual void ModifyMeleeDamage(Unit* /*target*/, Unit* /*attacker*/, uint32& /*damage*/) { }
 
-    // Called when Spell Damage is being Dealt
+    // Called before spell damage mitigation. An ownerless gameobject has no Unit attacker.
     virtual void ModifySpellDamageTaken(Unit* /*target*/, Unit* /*attacker*/, int32& /*damage*/, SpellInfo const* /*spellInfo*/) { }
 
     // Called when Heal is Recieved

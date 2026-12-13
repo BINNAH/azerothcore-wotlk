@@ -15,7 +15,10 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "CombatObservation.h"
 #include "CreatureScript.h"
+#include "GameObject.h"
+#include "GameObjectModel.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
 #include "SpellInfo.h"
@@ -278,6 +281,7 @@ public:
                     {
                         return;
                     }
+                    CombatObservation::Emit("flight_depart", nullptr, me, me);
                     events.Repeat(45s);
                     events.DelayEvents(35s);
                     me->SetReactState(REACT_PASSIVE);
@@ -287,6 +291,7 @@ public:
                     me->GetMotionMaster()->MovePoint(POINT_CENTER, x, y, z, FORCED_MOVEMENT_NONE, 0.f, o);
                     return;
                 case EVENT_FLIGHT_LIFTOFF:
+                    CombatObservation::Emit("flight_takeoff", nullptr, me, me);
                     Talk(EMOTE_AIR_PHASE);
                     me->GetMotionMaster()->MoveIdle();
                     me->SendMeleeAttackStop(me->GetVictim());
@@ -303,7 +308,18 @@ public:
                             if (Unit* target = ObjectAccessor::GetUnit(*me, currentTarget))
                             {
                                 target->CastSpell(target, SPELL_ICEBOLT_IMMUNITY, true);
-                                me->SummonGameObject(GO_ICE_BLOCK, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), target->GetOrientation(), 0.0f, 0.0f, 0.0f, 0.0f, 0);
+                                GameObject* block = me->SummonGameObject(GO_ICE_BLOCK, target->GetPositionX(),
+                                    target->GetPositionY(), target->GetPositionZ(), target->GetOrientation(),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0);
+                                if (block && CombatObservation::Observer.load(std::memory_order_relaxed))
+                                {
+                                    CombatObservation::Emit("flight_block", nullptr, me, target, nullptr,
+                                        int32(block->GetPositionX() * 100), int32(block->GetPositionY() * 100),
+                                        int32(block->GetPositionZ() * 100));
+                                    CombatObservation::Emit("flight_collision", nullptr, me, target, nullptr,
+                                        block->GetEntry(), block->m_model && block->m_model->isEnabled(),
+                                        block->GetPhaseMask());
+                                }
                             }
                         }
 
@@ -336,6 +352,7 @@ public:
                         {
                             auto itr = targets.begin();
                             advance(itr, urand(0, targets.size() - 1));
+                            CombatObservation::Emit("flight_bolt", nullptr, me, *itr, nullptr, SPELL_ICEBOLT_CAST);
                             me->CastSpell(*itr, SPELL_ICEBOLT_CAST, false);
                             blockList.push_back((*itr)->GetGUID());
                             currentTarget = (*itr)->GetGUID();
@@ -350,6 +367,7 @@ public:
                     }
                 case EVENT_FLIGHT_BREATH:
                     currentTarget.Clear();
+                    CombatObservation::Emit("flight_missile", nullptr, me, me);
                     Talk(EMOTE_BREATH);
                     me->CastSpell(me, SPELL_FROST_MISSILE, false);
                     events.ScheduleEvent(EVENT_FLIGHT_SPELL_EXPLOSION, 8500ms);
@@ -370,14 +388,17 @@ public:
                     }
                     blockList.clear();
                     me->RemoveAllGameObjects();
+                    CombatObservation::Emit("flight_release", nullptr, me, me);
                     events.ScheduleEvent(EVENT_LAND, 3250ms);
                     return;
                 case EVENT_LAND:
+                    CombatObservation::Emit("flight_land", nullptr, me, me);
                     me->HandleEmoteCommand(EMOTE_ONESHOT_LAND);
                     me->SetDisableGravity(false);
                     events.ScheduleEvent(EVENT_GROUND, 1500ms);
                     return;
                 case EVENT_GROUND:
+                    CombatObservation::Emit("flight_ground", nullptr, me, me);
                     Talk(EMOTE_GROUND_PHASE);
                     me->SetReactState(REACT_AGGRESSIVE);
                     me->SetInCombatWithZone();
@@ -411,13 +432,25 @@ class spell_sapphiron_frost_explosion : public SpellScript
         Unit* caster = GetCaster();
         float x, y, z;
         GetExplTargetDest()->GetPosition(x, y, z);
+        CombatObservation::Emit("flight_source", nullptr, caster, caster, nullptr, int32(caster->GetPositionX() * 100),
+            int32(caster->GetPositionY() * 100), int32(caster->GetPositionZ() * 100));
+        CombatObservation::Emit("flight_dest", nullptr, caster, caster, nullptr, int32(x * 100), int32(y * 100),
+            int32(z * 100));
         targets.remove_if([caster, x, y, z](WorldObject* target) -> bool
         {
             Unit* unit = target->ToUnit();
-            if (unit && unit->HasUnitState(UNIT_STATE_MELEE_ATTACKING) && unit->IsWithinMeleeRange(caster))
-                return false;
-
-            return !target->IsWithinLOS(x, y, z, VMAP::ModelIgnoreFlags::M2);
+            bool const attacking = unit && unit->HasUnitState(UNIT_STATE_MELEE_ATTACKING);
+            bool const bypass = attacking && unit->IsWithinMeleeRange(caster);
+            bool const exclude = !bypass && !target->IsWithinLOS(x, y, z, VMAP::ModelIgnoreFlags::M2);
+            if (unit && unit->IsPlayer() && CombatObservation::Observer.load(std::memory_order_relaxed))
+            {
+                CombatObservation::Emit("flight_filter", nullptr, caster, unit, nullptr, attacking,
+                    attacking ? int32(bypass) : -1, bypass ? -1 : int32(!exclude));
+                CombatObservation::Emit("flight_point", nullptr, caster, unit, nullptr,
+                    int32(unit->GetPositionX() * 100), int32(unit->GetPositionY() * 100),
+                    int32(unit->GetPositionZ() * 100));
+            }
+            return exclude;
         });
     }
 

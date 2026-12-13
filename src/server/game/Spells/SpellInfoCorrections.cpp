@@ -1667,6 +1667,13 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->MaxAffectedTargets = 1;
     });
 
+    // Heigan's Eruption is cast by level 60 fissures in both raid sizes.
+    // Skip the level-based miss roll against level 80 players while retaining spell immunities.
+    ApplySpellFix({ 29371 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx7 |= SPELL_ATTR7_NO_ATTACK_MISS;
+    });
+
     // Summon Plagued Warrior
     ApplySpellFix({ 29237 }, [](SpellInfo* spellInfo)
     {

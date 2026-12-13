@@ -15,11 +15,13 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "SpellAuras.h"
 #include "ArenaSpectator.h"
 #include "CellImpl.h"
 #include "Common.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -35,12 +37,6 @@
 #include "Util.h"
 #include "Vehicle.h"
 #include "WorldPacket.h"
-
-/// @todo: this import is not necessary for compilation and marked as unused by the IDE
-//  however, for some reasons removing it would cause a damn linking issue
-//  there is probably some underlying problem with imports which should properly addressed
-//  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
-#include "GridNotifiersImpl.h"
 
 // update aura target map every 500 ms instead of every update - reduce amount of grid searcher calls
 static constexpr int32 UPDATE_TARGET_MAP_INTERVAL = 500;
@@ -559,6 +555,28 @@ void Aura::UpdateTargetMap(Unit* caster, bool apply)
         return;
 
     m_updateTargetMapInterval = UPDATE_TARGET_MAP_INTERVAL;
+
+    // Plain apply-aura effects only target the owner. Scripts, mixed effects, paladin dominance
+    // and any change to the application still need the complete target reconciliation below.
+    if (m_applications.size() == 1 && m_loadedScripts.empty() && m_spellInfo->GetSpellSpecific() != SPELL_SPECIFIC_AURA)
+    {
+        AuraApplication const* application = m_applications.begin()->second;
+        Unit* target = application->GetTarget();
+        uint8 const mask = GetEffectMask();
+        if (target == GetOwner() && mask && application->GetEffectMask() == mask)
+        {
+            bool ownerOnly = true;
+            for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                if ((mask & (1 << i)) && m_spellInfo->Effects[i].Effect != SPELL_EFFECT_APPLY_AURA)
+                {
+                    ownerOnly = false;
+                    break;
+                }
+
+            if (ownerOnly && CanBeAppliedOn(target))
+                return;
+        }
+    }
 
     // fill up to date target list
     //       target, effMask
@@ -2051,9 +2069,9 @@ bool Aura::CanStackWith(Aura const* existingAura) const
     for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
     {
         // prevent remove triggering aura by triggered aura
-        if (existingSpellInfo->Effects[i].TriggerSpell == GetId()
+        if (existingSpellInfo->Effects[i].TriggerSpell == m_spellInfo->Id
                 // prevent remove triggered aura by triggering aura refresh
-                || m_spellInfo->Effects[i].TriggerSpell == existingAura->GetId())
+                || m_spellInfo->Effects[i].TriggerSpell == existingSpellInfo->Id)
             return true;
     }
 
@@ -2947,14 +2965,8 @@ void UnitAura::FillTargetMap(std::map<Unit*, uint8>& targets, Unit* caster)
             }
         }
 
-        for (UnitList::iterator itr = targetList.begin(); itr != targetList.end(); ++itr)
-        {
-            std::map<Unit*, uint8>::iterator existing = targets.find(*itr);
-            if (existing != targets.end())
-                existing->second |= 1 << effIndex;
-            else
-                targets[*itr] = 1 << effIndex;
-        }
+        for (Unit* target : targetList)
+            targets[target] |= 1 << effIndex;
     }
 }
 
